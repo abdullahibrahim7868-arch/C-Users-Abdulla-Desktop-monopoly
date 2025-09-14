@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Family Monopoly — Local Multiplayer</title>
+<style>
+  :root{
+    --bg1:#071428;--panel:#071428cc;--accent:#0ea5a4;--card:#0b1220;
+    --text:#e6eef8;--muted:rgba(230,238,248,0.6);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;color:var(--text);background:linear-gradient(135deg,#041827 0%,#071428 60%,#031026 100%)}
+  .wrap{max-width:1100px;margin:18px auto;padding:12px;display:grid;grid-template-columns:1fr 340px;gap:12px}
+  @media (max-width:920px){.wrap{grid-template-columns:1fr}}
+  .board-area{background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));border-radius:12px;padding:12px;display:flex;align-items:center;justify-content:center}
+  /* board: square grid with outer track (11x11) */
+  .board{width:100%;max-width:720px;aspect-ratio:1/1;display:grid;grid-template-columns:repeat(11,1fr);grid-template-rows:repeat(11,1fr);gap:4px;padding:6px;border-radius:10px;background:linear-gradient(180deg,#0b1220,#071428)}
+  .cell{background:rgba(255,255,255,0.02);border-radius:8px;border:1px solid rgba(255,255,255,0.03);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px;font-size:11px;text-align:center;position:relative}
+  .cell.empty{background:transparent;border:0}
+  .cell .price{font-size:11px;margin-top:6px}
+  .cell .owner-badge{position:absolute;left:6px;top:6px;padding:4px 6px;border-radius:6px;font-size:11px;color:#021018}
+  .tokens{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;justify-content:center}
+  .token{width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:700;color:#021018;transform-origin:center;transition:transform .35s ease}
+  .sidebar{background:var(--panel);padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,0.03);display:flex;flex-direction:column;gap:12px}
+  h1{font-size:18px;margin:0 0 4px 0}
+  .muted{color:var(--muted);font-size:13px}
+  .controls{display:flex;gap:8px;flex-wrap:wrap}
+  button{background:var(--accent);border:0;color:#021018;padding:8px 10px;border-radius:10px;font-weight:700;cursor:pointer;box-shadow:0 8px 18px rgba(2,6,23,0.6)}
+  button.secondary{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--text)}
+  .dice{background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:10px;font-weight:800;font-size:20px}
+  .players-list{display:flex;flex-direction:column;gap:8px}
+  .player-row{display:flex;align-items:center;justify-content:space-between;padding:8px;background:rgba(255,255,255,0.01);border-radius:8px}
+  .log{max-height:200px;overflow:auto;padding:8px;background:rgba(0,0,0,0.12);border-radius:8px;font-size:13px}
+  .small{font-size:13px}
+  .footer{font-size:12px;color:var(--muted);text-align:center}
+  /* modal */
+  .modal{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(2,6,23,0.6);display:none;align-items:center;justify-content:center;z-index:60}
+  .card{background:var(--card);padding:14px;border-radius:12px;min-width:260px;max-width:92%}
+  /* board responsive changes */
+  @media (max-width:420px){
+    .token{width:16px;height:16px;font-size:12px}
+    .cell{font-size:10px;padding:3px}
+  }
+  /* trade list */
+  .trade-list{display:flex;gap:8px;flex-wrap:wrap}
+  .prop-chip{padding:6px 8px;border-radius:8px;background:rgba(255,255,255,0.03);cursor:pointer}
+  .selected{outline:2px solid rgba(14,165,164,0.9)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="board-area">
+    <div id="board" class="board" aria-label="Monopoly board"></div>
+  </div>
+
+  <aside class="sidebar">
+    <div>
+      <h1>Family Monopoly — Local Play</h1>
+      <div class="muted">Open on one device. Players take turns. Save/Resume supported.</div>
+    </div>
+
+    <div>
+      <div class="small">Players (max 6)</div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input id="playerCount" type="number" min="2" max="6" value="2" style="width:70px;padding:6px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:var(--text)">
+        <button id="setupBtn" class="secondary">Setup Players</button>
+      </div>
+    </div>
+
+    <div>
+      <div id="status" style="font-weight:700">Status: Ready</div>
+      <div class="muted small" id="turnInfo">Turn: -</div>
+    </div>
+
+    <div class="controls">
+      <button id="rollBtn">Roll Dice</button>
+      <div class="dice" id="diceDisplay">-</div>
+      <button id="endBtn" class="secondary">End Turn</button>
+    </div>
+
+    <div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="tradeBtn" class="secondary">Propose Trade</button>
+        <button id="saveBtn" class="secondary">Save Game</button>
+        <button id="loadBtn" class="secondary">Load Game</button>
+        <button id="resetBtn" class="secondary">Reset</button>
+      </div>
+    </div>
+
+    <div>
+      <h3 style="margin:4px 0">Players</h3>
+      <div id="players" class="players-list"></div>
+    </div>
+
+    <div>
+      <h3 style="margin:4px 0">Game Log</h3>
+      <div id="log" class="log"></div>
+    </div>
+
+    <div class="footer">Local Multiplayer • No internet required</div>
+  </aside>
+</div>
+
+<!-- Modal -->
+<div id="modal" class="modal">
+  <div class="card" id="modalCard"></div>
+</div>
+
+<script>
+/* -------------------------
+  Family Monopoly - Single HTML (local multiplayer)
+  Simplified full game: 20-tile outer loop (customizable)
+  Includes: buy, rent, tax, jail, go, trading, sounds, save/load
+--------------------------*/
+
+// Sound URLs (uses small public sounds). Remove or replace if offline only.
+const SOUND = {
+  dice: new Audio('https://actions.google.com/sounds/v1/cartoon/wood_plank_flicks.ogg'),
+  buy: new Audio('https://actions.google.com/sounds/v1/cartoon/pop.ogg'),
+  win: new Audio('https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg')
+};
+
+// Config
+const NUM_TILES = 20;
+const STARTING_MONEY = 1500;
+const MAX_PLAYERS = 6;
+
+// Game data
+const tileTemplates = [];
+for (let i = 0; i < NUM_TILES; i++) {
+  if (i === 0) tileTemplates.push({ type: 'corner', title: 'Go' });
+  else if (i === Math.floor(NUM_TILES/2)) tileTemplates.push({ type: 'corner', title: 'Jail' });
+  else if (i % 4 === 0) tileTemplates.push({ type: 'chance', title: 'Chance' , price:0});
+  else if (i % 3 === 0) tileTemplates.push({ type: 'tax', title: 'Tax', price: 100 });
+  else tileTemplates.push({ type: 'property', title: `Property ${i}`, price: 100 + i*10, rent: 10 + i*2, owner: null });
+}
+
+// State
+let state = {
+  players: [], // {id,name,color,pos,money,bankrupt}
+  turnIndex: 0,
+  dice: [0,0],
+  rollHappened: false,
+  log: []
+};
+
+// DOM refs
+const boardEl = document.getElementById('board');
+const playersEl = document.getElementById('players');
+const statusEl = document.getElementById('status');
+const turnInfoEl = document.getElementById('turnInfo');
+const diceDisplay = document.getElementById('diceDisplay');
+const rollBtn = document.getElementById('rollBtn');
+const endBtn = document.getElementById('endBtn');
+const logEl = document.getElementById('log');
+const setupBtn = document.getElementById('setupBtn');
+const playerCountInput = document.getElementById('playerCount');
+const saveBtn = document.getElementById('saveBtn');
+const loadBtn = document.getElementById('loadBtn');
+const resetBtn = document.getElementById('resetBtn');
+const tradeBtn = document.getElementById('tradeBtn');
+const modal = document.getElementById('modal');
+const modalCard = document.getElementById('modalCard');
+
+function addLog(txt){
+  const ts = new Date().toLocaleTimeString();
+  state.log.unshift(`${ts} — ${txt}`);
+  renderLog();
+}
+function renderLog(){
+  logEl.innerHTML = state.log.map(l=>`<div style="padding:6px;border-bottom:1px dashed rgba(255,255,255,0.03)">${l}</div>`).join('');
+}
+
+// Build board grid (11x11 outer track)
+function buildBoard(){
+  boardEl.innerHTML = '';
+  const size = 11;
+  for (let r=0;r<size;r++){
+    for (let c=0;c<size;c++){
+      const isOuter = r===0||r===size-1||c===0||c===size-1;
+      const cell = document.createElement('div');
+      if (!isOuter){
+        cell.className = 'cell empty';
+        boardEl.appendChild(cell);
+        continue;
+      }
+      cell.className = 'cell';
+      boardEl.appendChild(cell);
+    }
+  }
+  const getCell = (r,c)=> boardEl.children[r*size + c];
+  const ordered = [];
+  for (let c=0;c<size;c++) ordered.push(getCell(0,c));
+  for (let r=1;r<size;r++) ordered.push(getCell(r,size-1));
+  for (let c=size-2;c>=0;c--) ordered.push(getCell(size-1,c));
+  for (let r=size-2;r>=1;r--) ordered.push(getCell(r,0));
+  const step = Math.floor(ordered.length / NUM_TILES);
+  const used = [];
+  for (let i=0;i<NUM_TILES;i++){
+    const cell = ordered[i*step];
+    used.push(cell);
+  }
+  used.forEach((cell,i)=>{
+    const t = tileTemplates[i];
+    cell.dataset.idx = i;
+    cell.className = 'cell ' + t.type;
+    cell.innerHTML = `<div class="title">${t.title}</div>` + (t.price ? `<div class="price">$${t.price}</div>` : '') + `<div class="tokens" id="cell-tokens-${i}"></div>`;
+  });
+  // mark others empty
+  ordered.forEach(cell=>{ if (!cell.dataset.idx) cell.className='cell empty'; });
+}
+
+// Render players and tokens
+function renderPlayers(){
+  // clear tokens
+  for (let i=0;i<NUM_TILES;i++){
+    const el = document.getElementById(`cell-tokens-${i}`);
+    if (el) el.innerHTML = '';
+  }
+  // draw players tokens
+  state.players.forEach(p=>{
+    if (p.bankrupt) return;
+    const el = document.getElementById(`cell-tokens-${p.pos}`);
+    if (!el) return;
+    const t = document.createElement('div');
+    t.className = 'token';
+    t.style.background = p.color;
+    t.textContent = p.id;
+    // animate small pop
+    t.style.transform = 'scale(1.3)';
+    setTimeout(()=> t.style.transform = 'scale(1)', 220);
+    el.appendChild(t);
+  });
+
+  // sidebar
+  playersEl.innerHTML = state.players.map((p,idx)=>`
+    <div class="player-row" style="border-left:4px solid ${p.color}">
+      <div>
+        <strong>${p.name}${p.bankrupt?' (bankrupt)':''}</strong>
+        <div class="muted small">Position: ${p.pos}</div>
+      </div>
+      <div>
+        $${p.money} ${idx===state.turnIndex ? '<div style="font-size:12px;color:var(--accent)">⇢ turn</div>':''}
+      </div>
+    </div>
+  `).join('');
+  updateBoardOwners();
+  updateStatus();
+}
+
+function updateBoardOwners(){
+  for (let i=0;i<NUM_TILES;i++){
+    const cell = document.querySelector(`[data-idx='${i}']`);
+    if (!cell) continue;
+    const t = tileTemplates[i];
+    const old = cell.querySelector('.owner-badge');
+    if (old) old.remove();
+    if (t.owner){
+      const owner = state.players.find(p=>p.id===t.owner);
+      const b = document.createElement('div');
+      b.className = 'owner-badge';
+      b.textContent = owner ? owner.name : 'Owner';
+      b.style.background = owner ? owner.color : 'rgba(255,255,255,0.06)';
+      cell.appendChild(b);
+    }
+  }
+}
+
+function updateStatus(){
+  if (state.players.length === 0){
+    statusEl.textContent = 'Status: Setup players';
+    turnInfoEl.textContent = 'Turn: -';
+    return;
+  }
+  const p = state.players[state.turnIndex];
+  statusEl.textContent = `Status: ${p.name}'s turn`;
+  turnInfoEl.textContent = `Turn: ${p.name} — $${p.money}`;
+}
+
+// Utility
+function randColor(i){
+  const preset = ['#f97316','#06b6d4','#fb7185','#fbbf24','#a78bfa','#34d399'];
+  return preset[i % preset.length];
+}
+
+function setupPlayers(){
+  const count = Math.max(2, Math.min(MAX_PLAYERS, parseInt(playerCountInput.value) || 2));
+  state.players = [];
+  for (let i=0;i<count;i++){
+    state.players.push({
+      id: (i+1).toString(),
+      name: `Player ${i+1}`,
+      color: randColor(i),
+      pos: 0,
+      money: STARTING_MONEY,
+      bankrupt: false
+    });
+  }
+  state.turnIndex = 0;
+  state.dice = [0,0];
+  state.rollHappened = false;
+  state.log = [];
+  // reset property ownership
+  tileTemplates.forEach(t=>{ if (t.type === 'property' || t.type === 'tax') t.owner = null; });
+  addLog('Players set up. Ready to play.');
+  renderPlayers();
+}
+
+// Dice & movement
+function rollDice(){
+  if (state.players.length === 0) { alert('Setup players first'); return; }
+  if (state.rollHappened){ addLog('You already rolled. End turn or move.'); return; }
+  const d1 = Math.floor(Math.random()*6)+1;
+  const d2 = Math.floor(Math.random()*6)+1;
+  state.dice = [d1,d2];
+  diceDisplay.textContent = `${d1} · ${d2}`;
+  // play sound
+  try{ SOUND.dice.currentTime = 0; SOUND.dice.play(); }catch(e){}
+  addLog(`${getCurrentPlayer().name} rolled ${d1} + ${d2}`);
+  state.rollHappened = true;
+  animateMove(getCurrentPlayer(), d1 + d2);
+}
+
+function animateMove(player, steps){
+  // step-by-step animation with small delays
+  let moved = 0;
+  const interval = setInterval(()=>{
+    player.pos = (player.pos + 1) % NUM_TILES;
+    moved++;
+    renderPlayers();
+    if (moved >= steps){
+      clearInterval(interval);
+      handleTile(player.pos);
+    }
+  }, 260);
+}
+
+function handleTile(idx){
+  const tile = tileTemplates[idx];
+  const player = getCurrentPlayer();
+  if (!tile) return;
+  if (tile.type === 'corner'){
+    if (tile.title === 'Go'){
+      player.money += 200;
+      addLog(`${player.name} passed Go and received $200`);
+      renderPlayers();
+      showModal(`<h3>Go</h3><p>You received $200.</p>`);
+    } else if (tile.title === 'Jail'){
+      showModal(`<h3>Jail</h3><p>Just visiting (no rules applied).</p>`);
+    }
+  } else if (tile.type === 'property'){
+    if (!tile.owner){
+      // offer buy
+      showModal(`<h3>${tile.title}</h3><p>Price: $${tile.price}</p><div style="display:flex;gap:8px;margin-top:12px"><button id="buyBtn">Buy</button><button id="skipBtn" class="secondary">Skip</button></div>`);
+      document.getElementById('buyBtn').addEventListener('click', ()=>{
+        if (player.money >= tile.price){
+          player.money -= tile.price; tile.owner = player.id; addLog(`${player.name} bought ${tile.title} for $${tile.price}`);
+          try{ SOUND.buy.play(); }catch(e){}
+          closeModal(); renderPlayers();
+        } else {
+          addLog(`${player.name} could not afford ${tile.title}`);
+          closeModal();
+        }
+      });
+      document.getElementById('skipBtn').addEventListener('click', ()=>{ closeModal(); });
+    } else if (tile.owner !== player.id){
+      const owner = state.players.find(p=>p.id === tile.owner);
+      const rent = tile.rent || Math.round(tile.price * 0.1);
+      player.money -= rent;
+      if (owner) owner.money += rent;
+      addLog(`${player.name} paid $${rent} rent to ${owner ? owner.name : 'bank'}`);
+      renderPlayers();
+      checkBankruptcy(player);
+      showModal(`<h3>Rent</h3><p>You paid $${rent} to ${owner ? owner.name : 'owner'}.</p>`);
+    } else {
+      showModal(`<h3>${tile.title}</h3><p>You own this property.</p>`);
+    }
+  } else if (tile.type === 'tax'){
+    player.money -= tile.price;
+    addLog(`${player.name} paid $${tile.price} tax`);
+    renderPlayers();
+    checkBankruptcy(player);
+    showModal(`<h3>Tax</h3><p>Pay $${tile.price}</p>`);
+  } else if (tile.type === 'chance'){
+    // simple chance: +100 / -100 random
+    const delta = Math.random() < 0.5 ? 100 : -100;
+    player.money += delta;
+    addLog(`${player.name} drew Chance and ${delta>0?`received $${delta}`:`lost $${-delta}`}`);
+    renderPlayers();
+    showModal(`<h3>Chance</h3><p>${delta>0?`You receive $${delta}`:`You pay $${-delta}`}</p>`);
+    checkBankruptcy(player);
+  }
+}
+
+function getCurrentPlayer(){ return state.players[state.turnIndex]; }
+
+function checkBankruptcy(player){
+  if (player.money < 0){
+    player.bankrupt = true;
+    addLog(`${player.name} went bankrupt`);
+    // release properties
+    tileTemplates.forEach(t=>{ if (t.owner === player.id) t.owner = null; });
+    renderPlayers();
+    // check end condition
+    const alive = state.players.filter(p=>!p.bankrupt);
+    if (alive.length === 1){
+      showWinner(alive[0]);
+    }
+  }
+}
+
+function showWinner(player){
+  try{ SOUND.win.play(); }catch(e){}
+  showModal(`<h2>Winner!</h2><p>${player.name} wins with $${player.money}</p><div style="display:flex;gap:8px;margin-top:10px"><button id="newGameBtn">New Game</button></div>`);
+  document.getElementById('newGameBtn').addEventListener('click', ()=>{ resetGame(); closeModal(); });
+}
+
+// Turn management
+function endTurn(){
+  if (state.players.length === 0) return;
+  state.rollHappened = false;
+  // advance to next non-bankrupt player
+  let next = (state.turnIndex + 1) % state.players.length;
+  for (let i=0;i<state.players.length;i++){
+    if (!state.players[next].bankrupt) break;
+    next = (next+1) % state.players.length;
+  }
+  state.turnIndex = next;
+  addLog(`${getCurrentPlayer().name}'s turn`);
+  renderPlayers();
+}
+
+// Modal helpers
+function showModal(html){
+  modalCard.innerHTML = html;
+  modal.style.display = 'flex';
+}
+function closeModal(){ modal.style.display = 'none'; }
+modal.addEventListener('click', (e)=>{ if (e.target === modal) closeModal(); });
+
+// Save / Load
+function saveGame(){
+  const data = { state, tiles: tileTemplates };
+  localStorage.setItem('family_monopoly_save', JSON.stringify(data));
+  addLog('Game saved to browser storage');
+}
+function loadGame(){
+  const raw = localStorage.getItem('family_monopoly_save');
+  if (!raw){ alert('No saved game found'); return; }
+  try{
+    const parsed = JSON.parse(raw);
+    // validate minimal
+    if (!parsed.state || !parsed.tiles) { alert('Saved data invalid'); return; }
+    state = parsed.state;
+    // restore tiles owners into our tileTemplates
+    parsed.tiles.forEach((t,i)=>{ if (tileTemplates[i]) tileTemplates[i].owner = t.owner || null; });
+    addLog('Game loaded');
+    renderPlayers();
+  }catch(e){ alert('Failed to load'); }
+}
+
+// Reset
+function resetGame(){
+  state.players = [];
+  state.turnIndex = 0;
+  state.dice = [0,0];
+  state.rollHappened = false;
+  state.log = [];
+  tileTemplates.forEach(t=>{ if (t.type === 'property' || t.type === 'tax') t.owner = null; });
+  diceDisplay.textContent = '-';
+  renderPlayers();
+  addLog('Game reset');
+}
+
+// Trading
+function proposeTrade(){
+  if (state.players.length < 2){ alert('Need at least 2 players'); return; }
+  const me = getCurrentPlayer();
+  // trade modal UI: choose recipient, offer (properties + cash), ask (properties + cash)
+  const others = state.players.filter(p=>p.id !== me.id && !p.bankrupt);
+  if (others.length === 0){ alert('No other active players to trade with'); return; }
+  let html = `<h3>Propose Trade — From ${me.name}</h3>`;
+  html += `<div style="margin-top:8px"><label class="small">Select player:</label><select id="tradeTarget">`;
+  others.forEach(o=> html += `<option value="${o.id}">${o.name}</option>`);
+  html += `</select></div>`;
+  // my properties
+  const myProps = tileTemplates.map((t,i)=> ({...t, idx:i})).filter(t=>t.owner === me.id);
+  const otherPropsList = tileTemplates.map((t,i)=> ({...t, idx:i}));
+  html += `<div style="margin-top:10px"><div class="small">Your properties (click to include):</div><div class="trade-list" id="myProps">`;
+  myProps.forEach(p=> html += `<div class="prop-chip" data-idx="${p.idx}">${p.title}</div>`);
+  html += `</div></div>`;
+  html += `<div style="margin-top:8px"><label class="small">Your cash offer: $</label><input id="offerCash" type="number" value="0" style="width:120px;padding:6px;border-radius:8px"></div>`;
+  html += `<hr><div class="small">Requested properties (click to request):</div><div class="trade-list" id="askProps">`;
+  otherPropsList.forEach(p=> html += `<div class="prop-chip" data-idx="${p.idx}">${p.title}</div>`);
+  html += `</div>`;
+  html += `<div style="margin-top:8px"><label class="small">Requested cash: $</label><input id="askCash" type="number" value="0" style="width:120px;padding:6px;border-radius:8px"></div>`;
+  html += `<div style="display:flex;gap:8px;margin-top:12px"><button id="sendTradeBtn">Send Trade</button><button id="cancelTrade" class="secondary">Cancel</button></div>`;
+  showModal(html);
+
+  // interactive selection
+  const selectedOffer = new Set();
+  const selectedAsk = new Set();
+  setTimeout(()=> {
+    document.querySelectorAll('#myProps .prop-chip').forEach(el=>{
+      el.addEventListener('click', ()=> {
+        const idx = el.dataset.idx;
+        if (selectedOffer.has(idx)){ selectedOffer.delete(idx); el.classList.remove('selected'); }
+        else { selectedOffer.add(idx); el.classList.add('selected'); }
+      });
+    });
+    document.querySelectorAll('#askProps .prop-chip').forEach(el=>{
+      el.addEventListener('click', ()=> {
+        const idx = el.dataset.idx;
+        if (selectedAsk.has(idx)){ selectedAsk.delete(idx); el.classList.remove('selected'); }
+        else { selectedAsk.add(idx); el.classList.add('selected'); }
+      });
+    });
+    document.getElementById('cancelTrade').addEventListener('click', ()=> closeModal());
+    document.getElementById('sendTradeBtn').addEventListener('click', ()=>{
+      const targetId = document.getElementById('tradeTarget').value;
+      const offerCash = Number(document.getElementById('offerCash').value) || 0;
+      const askCash = Number(document.getElementById('askCash').value) || 0;
+      const offerProps = Array.from(selectedOffer).map(x=>Number(x));
+      const askProps = Array.from(selectedAsk).map(x=>Number(x));
+      closeModal();
+      // show trade to recipient for accept/reject
+      const target = state.players.find(p=>p.id === targetId);
+      if (!target) { addLog('Trade target missing'); return; }
+      const summary = `<h3>Trade Proposal</h3>
+        <p><strong>From:</strong> ${me.name}</p>
+        <p><strong>To:</strong> ${target.name}</p>
+        <p><strong>Offer:</strong> $${offerCash} ${offerProps.length?(' + '+offerProps.map(i=>tileTemplates[i].title).join(', ')) : ''}</p>
+        <p><strong>Request:</strong> $${askCash} ${askProps.length?(' + '+askProps.map(i=>tileTemplates[i].title).join(', ')) : ''}</p>
+        <div style="display:flex;gap:8px;margin-top:10px"><button id="acceptTrade">Accept</button><button id="rejectTrade" class="secondary">Reject</button></div>`;
+      showModal(summary);
+      document.getElementById('rejectTrade').addEventListener('click', ()=>{ addLog(`${target.name} rejected trade from ${me.name}`); closeModal(); });
+      document.getElementById('acceptTrade').addEventListener('click', ()=>{
+        // perform simple validation: check ownership and cash
+        if (me.money < offerCash) { alert('You do not have that cash'); closeModal(); return; }
+        if (target.money < askCash) { alert(`${target.name} does not have requested cash`); closeModal(); return; }
+        // check offered props still owned by me
+        for (const pi of offerProps){ if (tileTemplates[pi].owner !== me.id){ alert('Offer invalid: property changed'); closeModal(); return; } }
+        for (const pi of askProps){ if (tileTemplates[pi].owner !== target.id){ alert('Request invalid: property changed'); closeModal(); return; } }
+        // transfer cash & props
+        me.money -= offerCash; target.money += offerCash;
+        target.money -= askCash; me.money += askCash;
+        offerProps.forEach(pi => tileTemplates[pi].owner = target.id);
+        askProps.forEach(pi => tileTemplates[pi].owner = me.id);
+        addLog(`${target.name} accepted trade with ${me.name}`);
+        renderPlayers();
+        closeModal();
+      });
+    });
+  }, 0);
+}
+
+// Event bindings
+rollBtn.addEventListener('click', rollDice);
+endBtn.addEventListener('click', endTurn);
+setupBtn.addEventListener('click', ()=> { setupPlayers(); });
+saveBtn.addEventListener('click', saveGame);
+loadBtn.addEventListener('click', loadGame);
+resetBtn.addEventListener('click', ()=> {
+  if (confirm('Reset the entire game?')) resetGame();
+});
+tradeBtn.addEventListener('click', proposeTrade);
+
+// init
+buildBoard();
+updateStatus();
+renderLog();
+
+// helper: initial friendly modal to let user rename players
+(function initialSetupPrompt(){
+  showModal(`<h3>Welcome</h3><p>Set number of players and click <strong>Setup Players</strong>. After setup you may rename players in the sidebar by clicking their name.</p><div style="display:flex;gap:8px;margin-top:10px"><button id="okStart">Got it</button></div>`);
+  document.getElementById('okStart').addEventListener('click', ()=> closeModal());
+})();
+
+// Make player names editable in sidebar when clicking
+playersEl.addEventListener('click', (e)=>{
+  const row = e.target.closest('.player-row');
+  if (!row) return;
+  const idx = Array.from(playersEl.children).indexOf(row);
+  const player = state.players[idx];
+  if (!player) return;
+  const newName = prompt('Rename player', player.name);
+  if (newName) { player.name = newName.trim().slice(0,20) || player.name; renderPlayers(); }
+});
+
+// Load autosave if available
+(function autosaveLoad(){
+  const raw = localStorage.getItem('family_monopoly_save');
+  if (raw){
+    if (confirm('Saved game found. Load it?')) loadGame();
+  }
+})();
+
+</script>
+</body>
+</html>
